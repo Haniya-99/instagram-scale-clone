@@ -3,26 +3,82 @@ networks:
     driver: bridge
 
 volumes:
-  postgres_data:
+  postgres_primary_data:
+  postgres_replica_data:
   redis_data:
   minio_data:
 
 services:
-  postgres:
+  postgres-primary:
     image: pgvector/pgvector:pg16
-    container_name: instagram_postgres
+    container_name: instagram_postgres_primary
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_password}
       POSTGRES_DB: ${POSTGRES_DB:-instagram_clone}
+    command:
+      - bash
+      - -c
+      - |
+        docker-entrypoint.sh postgres -c wal_level=replica -c max_wal_senders=10 -c max_replication_slots=10 -c hot_standby=on &
+        pid=$$!
+        until pg_isready -U postgres -d instagram_clone; do
+          sleep 1
+        done
+        grep -qxF "host replication replication_user all md5" /var/lib/postgresql/data/pg_hba.conf || echo "host replication replication_user all md5" >> /var/lib/postgresql/data/pg_hba.conf
+        psql -U postgres -d instagram_clone -c "SELECT pg_reload_conf();"
+        wait $$pid
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_primary_data:/var/lib/postgresql/data
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks:
       - instagram-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-instagram_clone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  postgres-replica:
+    image: pgvector/pgvector:pg16
+    container_name: instagram_postgres_replica
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_password}
+      POSTGRES_DB: ${POSTGRES_DB:-instagram_clone}
+    command:
+      - bash
+      - -c
+      - |
+        until pg_isready -h postgres-primary -p 5432 -U postgres; do
+          echo "Waiting for postgres-primary..."
+          sleep 2
+        done
+        if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then
+          echo "Replica data directory empty. Running pg_basebackup..."
+          rm -rf /var/lib/postgresql/data/*
+          until PGPASSWORD=replication_password pg_basebackup -h postgres-primary -p 5432 -U replication_user -D /var/lib/postgresql/data -Fp -P -R --wal-method=stream; do
+            echo "Waiting for postgres-primary to be ready for backup..."
+            sleep 2
+          done
+          echo "pg_basebackup completed successfully."
+          chown -R postgres:postgres /var/lib/postgresql/data
+          chmod 700 /var/lib/postgresql/data
+        fi
+        exec gosu postgres postgres -c hot_standby=on
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+    networks:
+      - instagram-net
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-instagram_clone}"]
       interval: 5s

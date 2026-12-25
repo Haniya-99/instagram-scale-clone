@@ -1,6 +1,19 @@
 -- Enable pgvector extension for semantic vector search
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- Create replication user for streaming replication
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'replication_user') THEN
+        CREATE ROLE replication_user WITH REPLICATION LOGIN PASSWORD 'replication_password';
+    END IF;
+END $$;
+
+-- Allow replication connections in pg_hba.conf
+ALTER SYSTEM SET hba_file = '/var/lib/postgresql/data/pg_hba.conf';
+-- Append host replication rule if not present
+SELECT pg_reload_conf();
+
 -- =========================================================================
 -- ARCHITECTURAL SHARDING STRATEGY (PostgreSQL Partitioning & Sharding)
 -- =========================================================================
