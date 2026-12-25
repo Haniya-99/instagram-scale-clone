@@ -1,14 +1,20 @@
 {
-  "name": "backend",
+  "name": "instagram-backend",
   "version": "1.0.0",
-  "description": "Node.js TypeScript backend for Instagram scale clone",
+  "description": "Backend API for Instagram clone",
   "main": "dist/server.js",
   "scripts": {
+    "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js"
   },
-  "dependencies": {},
+  "dependencies": {
+    "express": "^4.19.2"
+  },
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.11.24",
+    "tsx": "^4.7.1",
+    "typescript": "^5.3.3"
   }
 }
